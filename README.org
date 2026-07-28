@@ -193,6 +193,9 @@ tabspaces) and project-specific tabspace sessions. These sessions store:
   as vterm or eat.
 - Window configurations (splits, sizes, buffer positions)
 
+Sessions saved by frameset-based tools such as =desktop-save-mode=
+preserve workspaces independently. See [[#frameset-integration][Frameset Integration]] below.
+
 **** Configuration
 
 By default, project sessions are stored in their respective project root
@@ -481,6 +484,32 @@ pre-compiled, the first restore pays the one-time package-load cost.
             (message "tabspaces: ielm restore skipped (%s): %S" dir err)
             nil))))))
 #+end_src
+
+**** Frameset Integration
+:PROPERTIES:
+:CUSTOM_ID: frameset-integration
+:END:
+
+While =tabspaces-mode= is enabled, workspace buffer lists also survive
+sessions saved by tools built on Emacs framesets, such as
+=desktop-save-mode= and [[https://github.com/jamescherti/easysession.el][EasySession]]. By default, Emacs drops each tab's
+buffer list when a frameset is saved, so restored tabs would see every
+buffer. Tabspaces instead saves the lists (as buffer names) with the
+frameset and reattaches the buffers to their workspaces when the frames
+and tabs are restored. This needs no configuration. Tabspaces only
+reattaches buffers, leaving their actual restoration to the session
+tool.
+
+This is separate from the =tabspaces-session= mechanism above. If a
+frameset-based tool manages your sessions, you can turn the mechanism
+off entirely by setting =tabspaces-session= to nil. At minimum, keep
+=tabspaces-session-auto-restore= disabled so tabs are not restored
+twice.
+
+Note that buffers restored lazily (for example with
+=desktop-restore-eager= set to a number) may not exist yet when the
+frames are restored. Such buffers are dropped from their workspace
+lists.
 
 *** Additional Customization
 

@@ -847,6 +847,93 @@ Can be one of:
 (defvar tabspaces--session-list nil
   "Store `tabspaces' session tabs and buffers.")
 
+;;;; Frameset Persistence
+
+(defun tabspaces--init-frame-tabs (&optional frame)
+  "Create FRAME's tab data if it has none.
+A frame that no tab command has touched lacks the `tabs' parameter,
+leaving the frameset filter nothing to preserve."
+  (tab-bar-tabs frame))
+
+(defun tabspaces--frameset-filter-tabs (current _filtered parameters saving)
+  "Filter CURRENT to preserve tabspace buffer lists in framesets.
+Unlike `frameset-filter-tabs', which strips each tab's `wc-bl' and
+`wc-bbl' entries, this filter saves them as buffer names and resolves
+them back to buffers on restore.  The current tab carries no such
+entries, so on save its lists are read from the frame's PARAMETERS.
+SAVING is described in `frameset-filter-alist'."
+  (cons
+   (car current)
+   (mapcar
+    (lambda (tab)
+      (let ((currentp (eq (car tab) 'current-tab))
+            (tab (copy-alist tab)))
+        (dolist (pair '((wc-bl . buffer-list)
+                        (wc-bbl . buried-buffer-list)))
+          (let* ((source (if (and saving currentp) (cdr pair) (car pair)))
+                 (alist (if (and saving currentp) parameters tab))
+                 (entry (assq source alist)))
+            ;; Do not fabricate empty lists: framesets saved without
+            ;; this filter carry none.
+            (when entry
+              (setf (alist-get (car pair) (cdr tab))
+                    (delq nil
+                          (mapcar (if saving
+                                      ;; A tab restored without this
+                                      ;; filter still holds names.
+                                      (lambda (buffer)
+                                        (if (stringp buffer)
+                                            buffer
+                                          (buffer-name buffer)))
+                                    #'get-buffer)
+                                  (cdr entry)))))))
+        (if saving
+            (seq-reduce (lambda (tab parameter)
+                          (assq-delete-all parameter tab))
+                        '(wc wc-point wc-history-back wc-history-forward)
+                        tab)
+          tab)))
+    (cdr current))))
+
+(defun tabspaces--restore-tab-buffer-lists (tab &optional frame)
+  "Restore the buffer lists saved in TAB as FRAME's.
+FRAME defaults to the selected frame.  Entries still in their saved
+form (buffer names) are resolved to buffers.  A frameset restored
+without the tabspaces filter leaves them in that form."
+  (dolist (pair '((wc-bl . buffer-list)
+                  (wc-bbl . buried-buffer-list)))
+    (let ((entry (assq (car pair) tab)))
+      (when entry
+        (set-frame-parameter
+         frame (cdr pair)
+         (seq-filter #'buffer-live-p
+                     (mapcar (lambda (buffer)
+                               (if (stringp buffer)
+                                   (get-buffer buffer)
+                                 buffer))
+                             (cdr entry))))
+        (when (eq (car tab) 'current-tab)
+          (setcdr tab (assq-delete-all (car pair) (cdr tab))))))))
+
+(defun tabspaces--frameset-post-restore (&rest _)
+  "Restore `current-tab' buffer lists after `frameset-restore'."
+  (dolist (frame (frame-list))
+    (tabspaces--restore-tab-buffer-lists
+     (assq 'current-tab (frame-parameter frame 'tabs)) frame)))
+
+(defun tabspaces--tab-post-select-function (_from-tab to-tab)
+  "Restore the buffer lists saved in TO-TAB."
+  (tabspaces--restore-tab-buffer-lists to-tab))
+
+(defun tabspaces--tab-bar-select-tab (function &rest arguments)
+  "Restore tab buffer lists around FUNCTION called with ARGUMENTS.
+Around advice for `tab-bar-select-tab' on Emacs versions before 30,
+which lack `tab-bar-tab-post-select-functions'."
+  (let ((tabs (copy-sequence (funcall tab-bar-tabs-function))))
+    (prog1 (apply function arguments)
+      (tabspaces--restore-tab-buffer-lists
+       (nth (tab-bar--current-tab-index) tabs)))))
+
 ;;;; Buffer-kind registration
 
 (defvar tabspaces--buffer-kind-handlers nil
@@ -1509,6 +1596,20 @@ This uses Emacs `tab-bar' and `project.el'."
            (when tabspaces-use-filtered-buffers-as-default
              ;; Remap switch-to-buffer
              (define-key (current-global-map) [remap switch-to-buffer] #'tabspaces-switch-to-buffer)))
+         ;; Persist workspace buffer lists in framesets
+         (dolist (frame (frame-list))
+           (tabspaces--init-frame-tabs frame))
+         (add-hook 'after-make-frame-functions #'tabspaces--init-frame-tabs)
+         (add-to-list 'frameset-filter-alist
+                      '(tabs . tabspaces--frameset-filter-tabs))
+         (advice-add 'frameset-restore :after
+                     #'tabspaces--frameset-post-restore)
+         (if (boundp 'tab-bar-tab-post-select-functions)
+             ;; Restore before other post-select functions run.
+             (add-hook 'tab-bar-tab-post-select-functions
+                       #'tabspaces--tab-post-select-function -90)
+           (advice-add 'tab-bar-select-tab :around
+                       #'tabspaces--tab-bar-select-tab))
          (when tabspaces-session
            (add-hook 'kill-emacs-hook #'tabspaces--save-session-smart))
          (when tabspaces-session-auto-restore
@@ -1517,6 +1618,15 @@ This uses Emacs `tab-bar' and `project.el'."
          (tabspaces--echo-area-setup))
         (t
          ;; Remove all modifications
+         (setq frameset-filter-alist
+               (remove '(tabs . tabspaces--frameset-filter-tabs)
+                       frameset-filter-alist))
+         (advice-remove 'frameset-restore #'tabspaces--frameset-post-restore)
+         (if (boundp 'tab-bar-tab-post-select-functions)
+             (remove-hook 'tab-bar-tab-post-select-functions
+                          #'tabspaces--tab-post-select-function)
+           (advice-remove 'tab-bar-select-tab #'tabspaces--tab-bar-select-tab))
+         (remove-hook 'after-make-frame-functions #'tabspaces--init-frame-tabs)
          (dolist (frame (frame-list))
            (tabspaces--reset-buffer-predicate frame))
          (when tabspaces-use-filtered-buffers-as-default
