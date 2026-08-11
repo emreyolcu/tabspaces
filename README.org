@@ -45,6 +45,12 @@ are simply wrappers around native =tab-bar= commands. You can close a workspace
 and /kill/ all buffers associated with it using
 =tabspaces-kill-buffers-close-workspace=.
 
+Buffers named in =tabspaces-include-buffers= or =tabspaces-exclude-buffers= are not
+killed by =tabspaces-kill-buffers-close-workspace=. To preserve buffers based on
+other criteria, add functions to =tabspaces-buffer-prevent-kill-functions=. Each
+function receives the buffer under consideration; if any returns non-nil, the
+buffer is not killed.
+
 Open an existing version-controlled project in its own workspace using
 =tabspaces-open-or-create-project-and-workspace=. If no such project exists it
 will then create one in its own workspace for you.

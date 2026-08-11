@@ -93,6 +93,14 @@ which does not override buffers inside `tabspaces-include-buffers'."
   :group 'tabspaces
   :type '(repeat string))
 
+(defcustom tabspaces-buffer-prevent-kill-functions nil
+  "List of functions to call to determine whether to kill a buffer.
+The buffer considered for killing is supplied as an argument.  If any
+function returns a non-nil value, the buffer will not be killed by
+`tabspaces-kill-buffers-close-workspace'."
+  :group 'tabspaces
+  :type '(repeat function))
+
 (defcustom tabspaces-use-filtered-buffers-as-default nil
   "When t, remap `switch-to-buffer' to `tabspaces-switch-to-buffer'."
   :group 'tabspaces
@@ -606,14 +614,21 @@ If FRAME is nil, use the current frame."
 
 ;;;;; Close Workspace & Kill Buffers
 (defun tabspaces-kill-buffers-close-workspace ()
-  "Kill all buffers in the workspace and then close the workspace itself."
+  "Kill workspace buffers and then close the workspace itself.
+Buffers named in `tabspaces-include-buffers' or
+`tabspaces-exclude-buffers' and buffers for which a function in
+`tabspaces-buffer-prevent-kill-functions' returns non-nil are not
+killed."
   (interactive)
   (let ((buf (tabspaces--buffer-list)))
     (unwind-protect
         (cl-loop for b in buf
                  for n = (buffer-name b)
-                 unless (or (member n tabspaces-exclude-buffers)
-                            (member n tabspaces-include-buffers))
+                 unless (or (not (buffer-live-p b))
+                            (member n tabspaces-exclude-buffers)
+                            (member n tabspaces-include-buffers)
+                            (run-hook-with-args-until-success
+                             'tabspaces-buffer-prevent-kill-functions b))
                  do (kill-buffer b))
       (tab-bar-close-tab))))
 
